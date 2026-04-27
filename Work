@@ -1,0 +1,110 @@
+import random
+import time
+import json
+from datetime import datetime
+import paho.mqtt.client as mqtt
+from paho.mqtt.enums import CallbackAPIVersion
+
+# --- THINGSBOARD CONFIGURATION ---
+THINGSBOARD_HOST = "thingsboard.cloud"  # Using your EU server
+ACCESS_TOKEN = "VHyg32xg5jw7iw5WS4EA"      # Using your active token
+
+def generate_sensor_data(cycle_count):
+    # Simulating base Kathmandu Spring conditions
+    temperature = round(random.uniform(15.0, 25.0), 1)
+    humidity = round(random.uniform(40.0, 65.0), 1)
+    pm10 = round(random.uniform(50.0, 120.0), 1)
+    
+    #Generate simulated CO2 data
+    co2 = round(random.uniform(400.0, 850.0), 1)
+    
+# Alert Logic: Trigger spikes much more frequently (every 2nd cycle)
+    if cycle_count % 2 == 0:
+        pm25 = round(random.uniform(110.0, 350.0), 1) 
+        aqi = int(pm25 * 1.5) 
+        co2 = round(random.uniform(900.0, 1500.0), 1)  # Simulate CO2 spike during pollution events
+        print("--- WARNING: AIR QUALITY SPIKE ---")
+    else:
+        # We will also lower the baseline so the air gets "clean" enough to reset the alarm
+        pm25 = round(random.uniform(10.0, 40.0), 1)
+        aqi = int(pm25 * 1.2)
+
+    # UPDATED LOGIC: Matching the official 6-tier AQI chart
+    if aqi <= 50:
+        alert_status = "Good"
+    elif aqi <= 100:
+        alert_status = "Moderate"
+    elif aqi <= 150:
+        alert_status = "Unhealthy for Sensitive Groups"
+    elif aqi <= 200:
+        alert_status = "Unhealthy"
+    elif aqi <= 300:
+        alert_status = "Very Unhealthy"
+    else:
+        alert_status = "Hazardous"
+
+    current_time = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+    # Packaging data exactly as defined in the Task 2 architecture
+    payload = {
+        "node id": "KTMD-102",
+        "timestamp": current_time,
+        "temperature": temperature,
+        "pm25": pm25,
+        "pm10": pm10,
+        "co2": co2,
+        "latitude": 27.713179,
+        "longitude": 85.329256,
+        "humidity": humidity,
+        "aqi": aqi,
+        "alert": alert_status
+    }
+    return payload
+
+# --- MQTT v2 CALLBACK FUNCTIONS ---
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code == 0:
+        print("Connected to ThingsBoard Cloud successfully!")
+    else:
+        print(f"Failed to connect, return code {reason_code}")
+
+def on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
+    print("Disconnected from ThingsBoard. Trying to reconnect...")
+
+# --- MAIN EXECUTION ---
+if __name__ == '__main__':
+    cycle = 1
+    print("Starting ESP32 Virtual Device for Kathmandu Node KTMD-102...")
+    
+    # Setup MQTT Client for v2.0
+    client = mqtt.Client(CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    
+    # ThingsBoard requires the Access Token as the username
+    client.username_pw_set(ACCESS_TOKEN)
+    
+    try:
+        # Connect to the cloud
+        client.connect(THINGSBOARD_HOST, 1883, 60)
+        client.loop_start() 
+        
+        while True:
+            current_data = generate_sensor_data(cycle)
+            json_payload = json.dumps(current_data)
+            
+            # Print console log for demonstration grading
+            print(f"Data Sent: [AQI: {current_data['aqi']} - {current_data['alert']}] | Payload: {json_payload}")
+            
+            # Publish to the specific ThingsBoard telemetry topic
+            client.publish("v1/devices/me/telemetry", json_payload)
+            
+            cycle += 1
+            time.sleep(5) 
+            
+    except KeyboardInterrupt:
+        print("\nVirtual Device Stopped by User.")
+        client.loop_stop()
+        client.disconnect()
+    except Exception as e:
+        print(f"\nAn error occurred: {e}")
